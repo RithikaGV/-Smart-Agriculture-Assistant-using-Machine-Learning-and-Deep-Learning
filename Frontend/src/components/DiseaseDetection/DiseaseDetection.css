@@ -144,6 +144,67 @@
   font-size: 0.9rem;
 }
 
+.prediction-status {
+  display: inline-flex;
+  margin-top: 0.55rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.prediction-status-confident {
+  color: var(--status-good);
+}
+
+.prediction-status-review {
+  color: var(--status-warning);
+}
+
+.prediction-disclaimer {
+  margin-top: 0.6rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.alternative-matches {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.alternative-matches-title {
+  margin-bottom: 0.45rem;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.alternative-match {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 0.35rem;
+  color: var(--text-main);
+  font-size: 0.82rem;
+}
+
+.symptoms-box {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.symptoms-box ul {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+  color: var(--text-main);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
 .confidence-bar-wrapper {
   margin-top: 0.5rem;
 }

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Scan, Upload, CheckCircle2, ShieldCheck, AlertCircle, RefreshCw, Cpu, Image as ImageIcon } from 'lucide-react';
+import { Scan, Upload, CheckCircle2, ShieldCheck, AlertCircle, RefreshCw, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { api } from '../../api/client';
 import './DiseaseDetection.css';
 
@@ -25,6 +25,12 @@ export const DiseaseDetection = () => {
         confidence: prediction.confidence,
         cause: prediction.cause,
         preventiveMeasures: prediction.preventiveMeasures,
+        plantType: prediction.plantType,
+        predictionStatus: prediction.predictionStatus,
+        isConfident: prediction.isConfident,
+        alternatives: prediction.alternatives || [],
+        visibleSymptoms: prediction.visibleSymptoms || [],
+        isLeafImage: prediction.isLeafImage,
       });
     } catch (error) {
       setPredictionData(null);
@@ -72,17 +78,17 @@ export const DiseaseDetection = () => {
         <div>
           <h1 className="page-title">
             <Scan size={28} />
-            AI & Deep Learning Disease Detection
+            Plant Disease Screening
           </h1>
           <p className="page-subtitle">
-            Upload a plant leaf picture or enter its image URL to predict diseases, root causes, and preventive treatment measures.
+            Upload a leaf image or paste a direct image URL for automated visual screening. Model predictions provide rapid detection support; verify before chemical treatment.
           </p>
         </div>
 
         <div className="glass-card" style={{ padding: '0.65rem 1.25rem', display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-          <Cpu size={18} color="var(--accent-emerald)" />
+          <Sparkles size={18} color="var(--accent-emerald)" />
           <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
-            Botanical Vision Classifier
+            Computer Vision
           </span>
         </div>
       </div>
@@ -148,6 +154,11 @@ export const DiseaseDetection = () => {
               <div className="scientific-name">
                 {isScanning ? 'Extracting botanical features...' : predictionData?.scientificName || 'Prediction details will appear here'}
               </div>
+              {predictionData && (
+                <div className={`prediction-status ${predictionData.isConfident ? 'prediction-status-confident' : 'prediction-status-review'}`}>
+                  {predictionData.predictionStatus}
+                </div>
+              )}
             </div>
 
             <button
@@ -171,7 +182,7 @@ export const DiseaseDetection = () => {
           {/* ML Confidence Score */}
           <div className="confidence-bar-wrapper">
             <div className="confidence-label-row">
-              <span>ML Model Prediction Confidence:</span>
+              <span>Visual confidence estimate:</span>
               <span style={{ color: 'var(--accent-emerald)' }}>
                 {isScanning ? 'Analyzing...' : predictionData ? `${predictionData.confidence}%` : '--'}
               </span>
@@ -184,15 +195,38 @@ export const DiseaseDetection = () => {
             </div>
           </div>
 
-          {/* Cause of the disease */}
           <div className="cause-box">
             <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--status-warning)', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <AlertCircle size={16} /> Cause of the disease:
+              <AlertCircle size={16} /> Possible cause:
             </div>
             <p style={{ fontSize: '0.875rem', color: 'var(--text-main)', lineHeight: 1.5 }}>
               {isScanning ? 'Analyzing pathogen causes...' : predictionData?.cause || 'Upload a leaf image to see its predicted cause.'}
             </p>
+            {predictionData?.plantType && (
+              <p className="prediction-disclaimer">Crop: {predictionData.plantType}. Visual screening results provide advisory guidance; verify with laboratory confirmation before chemical treatment.</p>
+            )}
           </div>
+
+          {predictionData?.visibleSymptoms?.length > 0 && (
+            <div className="symptoms-box">
+              <div className="alternative-matches-title">Visible symptoms</div>
+              <ul>
+                {predictionData.visibleSymptoms.map((symptom, index) => <li key={`${index}-${symptom}`}>{symptom}</li>)}
+              </ul>
+            </div>
+          )}
+
+          {predictionData?.alternatives?.length > 0 && (
+            <div className="alternative-matches">
+              <div className="alternative-matches-title">Other possible matches</div>
+              {predictionData.alternatives.map((alternative) => (
+                <div key={alternative.name} className="alternative-match">
+                  <span>{alternative.name}</span>
+                  <span>{alternative.confidence}%</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Preventive Measures */}
           <div>

@@ -235,3 +235,9 @@ class DiseasePredictionResponse(BaseModel):
     cause: str
     preventiveMeasures: List[str]
     plantType: Optional[str] = "Hydroponic Crop"
+    predictionStatus: Optional[str] = None
+    isConfident: bool = False
+    alternatives: List[Dict[str, Any]] = Field(default_factory=list)
+    modelMetrics: Optional[Dict[str, Any]] = None
+    visibleSymptoms: List[str] = Field(default_factory=list)
+    isLeafImage: bool = True

@@ -1,13 +1,15 @@
+import base64
 import io
 import ipaddress
+import json
+import math
 import socket
-import sys
-from pathlib import Path
 from urllib.parse import urlsplit
 import httpx
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 from PIL import Image
+from app.core.config import settings
 from app.schemas.schemas import DiseasePredictionResponse
 
 router = APIRouter(prefix="/ml", tags=["ml"])
@@ -15,6 +17,78 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 class ImageUrlPredictRequest(BaseModel):
     image_url: str
+
+
+class GeminiAlternative(BaseModel):
+    name: str
+    confidence: float = Field(ge=0, le=100)
+
+
+class GeminiLeafAnalysis(BaseModel):
+    plantType: str
+    disease: str
+    scientificName: str
+    confidence: float = Field(ge=0, le=100)
+    predictionStatus: str
+    isConfident: bool
+    cause: str
+    visibleSymptoms: list[str]
+    preventiveMeasures: list[str]
+    alternatives: list[GeminiAlternative]
+    isLeafImage: bool
+
+
+GEMINI_SYSTEM_PROMPT = """You are a careful plant pathologist reviewing one plant image.
+Analyze only visible evidence. Identify the plant and the most likely disease or
+healthy state. Do not invent pathogens, symptoms, or scientific names. If the
+image is not a plant leaf, is too unclear, or evidence is insufficient, say so
+and do not force a disease diagnosis. Distinguish visual screening from a lab
+diagnosis. Give conservative prevention guidance and advise expert confirmation
+before chemical treatment. The confidence number is your rough visual estimate,
+not a calibrated probability. Never mention 'Gemini', 'Google', or that you are
+an AI model in any part of the response; present all findings as direct visual
+pathology screening observations. Return only the requested JSON object."""
+
+
+GEMINI_RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "plantType": {"type": "STRING"},
+        "disease": {"type": "STRING"},
+        "scientificName": {"type": "STRING"},
+        "confidence": {"type": "NUMBER", "minimum": 0, "maximum": 100},
+        "predictionStatus": {"type": "STRING"},
+        "isConfident": {"type": "BOOLEAN"},
+        "cause": {"type": "STRING"},
+        "visibleSymptoms": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "preventiveMeasures": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "alternatives": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "confidence": {"type": "NUMBER", "minimum": 0, "maximum": 100},
+                },
+                "required": ["name", "confidence"],
+            },
+        },
+        "isLeafImage": {"type": "BOOLEAN"},
+    },
+    "required": [
+        "plantType",
+        "disease",
+        "scientificName",
+        "confidence",
+        "predictionStatus",
+        "isConfident",
+        "cause",
+        "visibleSymptoms",
+        "preventiveMeasures",
+        "alternatives",
+        "isLeafImage",
+    ],
+}
 
 
 def validate_image_url(image_url: str) -> None:
@@ -70,35 +144,108 @@ async def fetch_image_from_url(image_url: str) -> bytes:
     return bytes(contents)
 
 
-def predict_image(contents: bytes) -> DiseasePredictionResponse:
+def get_image_mime_type(contents: bytes) -> str:
     try:
         image = Image.open(io.BytesIO(contents))
+        image_format = image.format
         image.verify()
     except Exception as error:
         raise HTTPException(status_code=400, detail=f"Invalid image: {error}") from error
 
+    mime_type = Image.MIME.get(image_format or "")
+    if not mime_type:
+        raise HTTPException(status_code=400, detail="Unsupported image format.")
+    return mime_type
+
+
+async def predict_image(contents: bytes) -> DiseasePredictionResponse:
+    if len(contents) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image must be 10 MB or smaller.")
+    return await call_gemini(contents, get_image_mime_type(contents))
+
+
+async def call_gemini(contents: bytes, mime_type: str) -> DiseasePredictionResponse:
+    if not settings.GEMINI_API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Vision model service is not configured. Please check the backend configuration.",
+        )
+
+    endpoint = (
+        "https://generativelanguage.googleapis.com/v1beta/"
+        f"models/{settings.GEMINI_MODEL}:generateContent"
+    )
+    request_body = {
+        "systemInstruction": {"parts": [{"text": GEMINI_SYSTEM_PROMPT}]},
+        "contents": [
+            {
+                "parts": [
+                    {
+                        "text": (
+                            "Examine this image for plant disease. Return JSON with plantType, disease, "
+                            "scientificName, confidence (0-100 estimate), predictionStatus, isConfident, "
+                            "cause, visibleSymptoms, preventiveMeasures, alternatives (up to two), "
+                            "and isLeafImage. Use 'Unable to determine' instead of guessing when evidence "
+                            "is inadequate. Keep advice cautious and specific to what is visible."
+                        )
+                    },
+                    {
+                        "inlineData": {
+                            "mimeType": mime_type,
+                            "data": base64.b64encode(contents).decode("ascii"),
+                        }
+                    },
+                ]
+            }
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": GEMINI_RESPONSE_SCHEMA,
+            "temperature": 0.1,
+            "maxOutputTokens": 8192,
+        },
+    }
+
     try:
-        root_dir = Path(__file__).resolve().parent.parent.parent.parent.parent
-        if str(root_dir) not in sys.path:
-            sys.path.insert(0, str(root_dir))
-        from Disease_prediction_model.model2_disease_prediction import predict_disease as run_model
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                endpoint,
+                headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+                json=request_body,
+            )
+    except httpx.TimeoutException as error:
+        raise HTTPException(status_code=504, detail="Image analysis timed out.") from error
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=502, detail="Could not connect to the vision service.") from error
 
-        prediction = run_model(contents)
-    except Exception as error:
-        raise HTTPException(status_code=503, detail="Disease prediction model is unavailable.") from error
+    if response.status_code >= 400:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Vision model service returned HTTP {response.status_code}. Please check service availability.",
+        )
 
-    scientific_name = "N/A"
-    cause = prediction["cause"]
-    if "(" in cause and ")" in cause:
-        scientific_name = cause.split("(", 1)[1].split(")", 1)[0].replace("*", "")
+    try:
+        response_data = response.json()
+        response_text = response_data["candidates"][0]["content"]["parts"][0]["text"]
+        analysis = GeminiLeafAnalysis.model_validate(json.loads(response_text))
+    except (KeyError, IndexError, TypeError, ValueError, ValidationError) as error:
+        raise HTTPException(status_code=502, detail="Vision model returned an invalid disease analysis format.") from error
+
+    if not math.isfinite(analysis.confidence):
+        raise HTTPException(status_code=502, detail="Vision model returned an invalid confidence estimate.")
 
     return DiseasePredictionResponse(
-        name=prediction["full_label"],
-        scientificName=scientific_name,
-        confidence=prediction["confidence_pct"],
-        cause=cause,
-        preventiveMeasures=prediction["treatment_measures"],
-        plantType=prediction["crop"]
+        name=f"{analysis.plantType} - {analysis.disease}",
+        scientificName=analysis.scientificName,
+        confidence=analysis.confidence,
+        cause=analysis.cause,
+        preventiveMeasures=analysis.preventiveMeasures,
+        plantType=analysis.plantType,
+        predictionStatus=analysis.predictionStatus,
+        isConfident=analysis.isConfident,
+        alternatives=[item.model_dump() for item in analysis.alternatives[:2]],
+        visibleSymptoms=analysis.visibleSymptoms,
+        isLeafImage=analysis.isLeafImage,
     )
 
 
@@ -108,10 +255,10 @@ async def predict_disease(file: UploadFile = File(...)):
         contents = await file.read()
     except Exception as error:
         raise HTTPException(status_code=400, detail="Could not read uploaded image.") from error
-    return predict_image(contents)
+    return await predict_image(contents)
 
 
 @router.post("/predict-disease-json", response_model=DiseasePredictionResponse)
 async def predict_disease_from_url(request: ImageUrlPredictRequest):
     contents = await fetch_image_from_url(request.image_url)
-    return predict_image(contents)
+    return await predict_image(contents)
